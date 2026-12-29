@@ -7,11 +7,11 @@ const CORE_ASSETS = [
   './app.js',
   './build-version.js',
   './manifest.webmanifest',
-  './icons/icon-192.png?v=2',
-  './icons/icon-512.png?v=2',
-  './icons/icon-maskable-192.png?v=2',
-  './icons/icon-maskable-512.png?v=2',
-  './icons/apple-touch-icon.png?v=2'
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-192.png',
+  './icons/icon-maskable-512.png',
+  './icons/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', event => {

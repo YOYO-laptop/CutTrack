@@ -50,9 +50,7 @@ function initialState() {
       { id:'act2', title:'Ran 5km', category:'Run', durationMinutes:25, distanceKm:5, metCode:'12080', met:11.8, gross:447, net:410, raw:'ran 5km • 25 min' }
     ] },
     weights,
-    library:{
-      'homemade cholent bowl': { key:'homemade cholent bowl', name:'Homemade Cholent Bowl', grams:500, kcal:620, protein:34, carbs:72, fat:23, fiber:14, sugar:11, sodium:980, potassium:900, calcium:180, iron:7, vitaminC:14, useCount:1, emoji:'🥘', bgColor:'#a855f7', svg:'', updatedAt:Date.now() }
-    },
+    library:{},
     iconHistory:{
       '6 eggs with cheddar':{key:'6 eggs with cheddar',displayName:'6 Eggs with Cheddar',emoji:'🍳',bgColor:'#f59e0b',svg:'',mode:'emoji',useCount:1,updatedAt:Date.now()},
       'protein weetabix oat milk':{key:'protein weetabix oat milk',displayName:'3 Protein Weetabix + Oat Milk',emoji:'🌾',bgColor:'#f59e0b',svg:'',mode:'emoji',useCount:1,updatedAt:Date.now()},
@@ -78,6 +76,8 @@ function ensureStateShape(){
   Object.keys(state.activities).forEach(date=>{if(!Array.isArray(state.activities[date]))state.activities[date]=[];else state.activities[date]=state.activities[date].filter(item=>item&&typeof item==='object');});
   state.library=state.library&&typeof state.library==='object'?state.library:{};
   Object.keys(state.library).forEach(key=>{if(!state.library[key]||typeof state.library[key]!=='object')delete state.library[key];});
+  const starterFood=state.library['homemade cholent bowl'];
+  if(starterFood&&normalizeName(starterFood.name)==='homemade cholent bowl'&&starterFood.source!=='Saved')delete state.library['homemade cholent bowl'];
   state.weights=Array.isArray(state.weights)?state.weights.filter(point=>point&&typeof point==='object'):[];
   state.iconHistory=state.iconHistory&&typeof state.iconHistory==='object'?state.iconHistory:{};
   state.settings=state.settings&&typeof state.settings==='object'?state.settings:{};
@@ -532,7 +532,8 @@ function switchFoodTab(tab){
   document.querySelectorAll('[data-food-tab]').forEach(b=>b.classList.toggle('active',b.dataset.foodTab===tab));
   const box=document.getElementById('foodModalContent');
   if(tab==='search')box.innerHTML=`<div class="form"><label class="field">Search local foods and My Saved Foods<input id="foodSearch" type="search" placeholder="e.g. banana, whey protein"></label><div id="foodSearchResults">${renderFoodSearch('')}</div><div id="foodDraft"></div></div>`;
-  if(tab==='label')box.innerHTML=`<div class="form"><strong>Product label · front + nutrition facts</strong><div class="small muted">Select from your gallery or take a photo for each side.</div>${labelPhotoSlot('front','Photo 1 · Front of item')}${labelPhotoSlot('back','Photo 2 · Nutrition label on back')}<div id="labelScanResult"></div><button id="analyzeLabel" class="primary">Read nutrition label</button><div id="labelFoodDraft"></div></div>`;
+  if(tab==='saved')box.innerHTML=renderSavedFoods();
+  if(tab==='label')box.innerHTML=`<div class="form"><strong>Nutrition label scan</strong><div class="small muted">Add at least one photo. Nutrition Label (recommended); front or packaging is optional.</div>${labelPhotoSlot('back','Nutrition Label (recommended)')}${labelPhotoSlot('front','Front / Packaging (optional)')}<div id="labelScanResult"></div><button id="analyzeLabel" class="primary">Read nutrition label</button><div id="labelFoodDraft"></div></div>`;
   if(tab==='barcode')box.innerHTML=`<div class="form"><label class="field">EAN / UPC barcode<input id="barcodeInput" inputmode="numeric" placeholder="012345678905"></label><div class="action-row"><button id="scanBarcode" class="secondary" type="button">Scan with camera</button><button id="lookupBarcode" class="primary" type="button">Look up barcode</button></div><div id="barcodeResult"></div></div>`;
   if(tab==='quick')box.innerHTML=`<div class="form"><label class="field">Describe your meal<textarea id="smartText" placeholder="A medium banana and a scoop of whey protein"></textarea></label><div class="action-row"><button id="quickPhotoChoose" class="secondary" type="button">Choose meal photo</button><button id="quickPhotoCamera" class="secondary" type="button">Take meal photo</button></div><input id="quickPhotoGallery" type="file" accept="image/*" hidden><input id="quickPhotoCameraInput" type="file" accept="image/*" capture="environment" hidden><div id="quickPhotoPreview" class="small muted"></div><button id="analyzeFood" class="primary">Parse into editable draft</button><div id="quickFoodDraft"></div></div>`;
   bindFoodTabEvents(tab);
@@ -550,6 +551,7 @@ function bindFoodTabEvents(tab){
     document.getElementById('foodSearch').oninput=e=>{document.getElementById('foodSearchResults').innerHTML=renderFoodSearch(e.target.value);bindFoodSearchRows();};
     bindFoodSearchRows();
   }
+  if(tab==='saved')bindSavedFoodRows();
   if(tab==='label'){
     ['front','back'].forEach(slot=>{
       const gallery=document.getElementById(`label-${slot}-gallery`),camera=document.getElementById(`label-${slot}-camera`);
@@ -587,6 +589,27 @@ function renderFoodSearch(query){
   ].filter(food=>!q||normalizeName(food.name).includes(q)||(food.aliases||[]).some(a=>normalizeName(a).includes(q)));
   if(!foods.length)return'<div class="muted small">No local match. Use Quick AI / Text to parse an item.</div>';
   return foods.map((food,index)=>`<button class="library-row food-search-row" type="button" data-food-pick="${index}"><span class="food-icon">${food.source==='DB'?'🍽':'⭐'}</span><span><strong>${escapeHtml(food.name)}</strong><span class="small muted">${food.source} · ${Math.round(finite(food.per100.kcal))} kcal / 100g</span></span><span class="meal-add">＋</span></button>`).join('');
+}
+function renderSavedFoods(){
+  const foods=Object.entries(state.library);
+  if(!foods.length)return'<div class="form"><h3>Saved Foods</h3><div class="muted small">Foods you save will appear here. Your food log and API settings are unchanged when you remove a saved food.</div></div>';
+  return`<div class="form"><h3>Saved Foods</h3>${foods.map(([key,food])=>`<div class="preview-card saved-food-item"><div class="card-title"><strong>${escapeHtml(food.name)}</strong><span class="small muted">${Math.round(finite(food.per100?.kcal))} kcal / 100g</span></div><div class="action-row"><button type="button" class="secondary" data-saved-use="${escapeHtml(key)}">Use</button><button type="button" class="danger" data-saved-delete="${escapeHtml(key)}">Delete</button></div></div>`).join('')}<div id="savedFoodDraft"></div></div>`;
+}
+function bindSavedFoodRows(){
+  document.querySelectorAll('[data-saved-use]').forEach(button=>button.onclick=()=>{
+    const food=state.library[button.dataset.savedUse];
+    if(!food)return;
+    const definition=asFoodDefinition(food,'Saved'),unit=definition.packWeightG?'tin':definition.unitGrams?.item?'item (medium)':'g';
+    renderFoodDraft([makeFoodItem(definition,unit==='g'?100:1,unit,'Saved')],document.getElementById('savedFoodDraft'));
+  });
+  document.querySelectorAll('[data-saved-delete]').forEach(button=>button.onclick=()=>{
+    const key=button.dataset.savedDelete;
+    if(!state.library[key])return;
+    delete state.library[key];
+    save();
+    switchFoodTab('saved');
+    toast('Saved food removed. Diary entries were kept.');
+  });
 }
 function availableFoodDefinitions(){
   const saved=Object.values(state.library).map(food=>asFoodDefinition(food,'Saved'));
@@ -728,13 +751,15 @@ function geminiGenerateParts(parts,generationConfig){
 }
 async function analyzeNutritionLabel(){
   const box=document.getElementById('labelScanResult');
-  if(!labelPhotos.front||!labelPhotos.back){box.innerHTML='<div class="alert">Add both the front and back nutrition label photos first.</div>';return;}
+  const selectedSlots=['back','front'].filter(slot=>labelPhotos[slot]);
+  if(!selectedSlots.length){box.innerHTML='<div class="alert">Add a nutrition label or packaging photo first.</div>';return;}
   if(!state.apiKey){box.innerHTML='<div class="alert">Add a Gemini API key in Settings to read the label.</div>';return;}
   box.innerHTML='<div class="muted small">Reading product and nutrition label…</div>';
   try{
     const images=[];
-    for(const slot of ['front','back']){const data=await resizeImage(labelPhotos[slot]);images.push({inline_data:{mime_type:'image/jpeg',data:data.split(',')[1]}});}
-    const prompt='Read the product/package text exactly. Return JSON: {"canonical_name":"product name","brand":"","serving_size_g":number|null,"pack_weight_g":number|null,"drained_weight_g":number|null,"per_100g":{"kcal":number|null,"protein":number|null,"carbs":number|null,"fat":number|null,"fiber":number|null,"sugar":number|null,"sodium":number|null,"potassium":number|null,"calcium":number|null,"iron":number|null,"vitaminC":number|null},"per_serving":{same fields}|null,"unit_grams":{"scoop":number|null,"tin":number|null,"tin (drained)":number|null},"confidence":"high|medium|low"}. Do not infer unreadable label values; use null. Energy in kcal, sodium in mg. Front photo is for product identity, back photo is authoritative for nutrition.';
+    for(const slot of selectedSlots){const data=await resizeImage(labelPhotos[slot]);images.push({inline_data:{mime_type:'image/jpeg',data:data.split(',')[1]}});}
+    const imageDescription=selectedSlots.map(slot=>slot==='back'?'nutrition label':'front/packaging').join(' and ');
+    const prompt=`Read the provided ${imageDescription} photo(s) and return JSON: {"canonical_name":"product name","brand":"","serving_size_g":number|null,"pack_weight_g":number|null,"drained_weight_g":number|null,"per_100g":{"kcal":number|null,"protein":number|null,"carbs":number|null,"fat":number|null,"fiber":number|null,"sugar":number|null,"sodium":number|null,"potassium":number|null,"calcium":number|null,"iron":number|null,"vitaminC":number|null},"per_serving":{same fields}|null,"unit_grams":{"scoop":number|null,"tin":number|null,"tin (drained)":number|null},"confidence":"high|medium|low"}. Do not infer unreadable label values; use null. Energy in kcal, sodium in mg. Use visible nutrition facts when provided; front/package imagery is for product identity only.`;
     const raw=await geminiGenerateParts([{text:prompt},...images],{responseMimeType:'application/json',temperature:0,responseSchema:{type:'OBJECT',required:['canonical_name','per_100g'],properties:{canonical_name:{type:'STRING'},brand:{type:'STRING'},serving_size_g:{type:'NUMBER',nullable:true},pack_weight_g:{type:'NUMBER',nullable:true},drained_weight_g:{type:'NUMBER',nullable:true},per_100g:{type:'OBJECT',properties:Object.fromEntries(NUTRIENTS.map(key=>[key,{type:'NUMBER',nullable:true}]))},per_serving:{type:'OBJECT',nullable:true,properties:Object.fromEntries(NUTRIENTS.map(key=>[key,{type:'NUMBER',nullable:true}]))},unit_grams:{type:'OBJECT',properties:{scoop:{type:'NUMBER',nullable:true},tin:{type:'NUMBER',nullable:true},'tin (drained)':{type:'NUMBER',nullable:true}}},confidence:{type:'STRING',enum:['high','medium','low']}}}});
     const parsed=extractJson(raw);
     renderLabelConfirmation(parsed,box);
