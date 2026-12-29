@@ -11,8 +11,8 @@ const finite = value => Number.isFinite(Number(value)) ? Number(value) : 0;
 const sum = (items, key) => items.reduce((total, item) => total + finite(item[key]), 0);
 const sumDisplayedFoods = (items,key='kcal') => items.reduce((total,item)=>total+Math.round(finite(item[key])),0);
 const NUTRIENTS = ['kcal','protein','carbs','fat','fiber','sugar','sodium','potassium','calcium','iron','vitaminC'];
-const FOOD_UNITS = ['g','oz','ml','tsp','tbsp','cup','handful','pinch','slice','scoop','tin','tin (drained)','item (small)','item (medium)','item (large)'];
-const DEFAULT_UNIT_GRAMS = {tsp:5,tbsp:15,cup:240,handful:30,pinch:.3,slice:30,scoop:30,tin:200,'tin (drained)':140,'item (small)':50,'item (medium)':100,'item (large)':150};
+const FOOD_UNITS = ['g','oz','ml','tsp','tbsp','cup','handful','pinch','slice','scoop','tin','tin (drained)','item','item (small)','item (medium)','item (large)'];
+const DEFAULT_UNIT_GRAMS = {tsp:5,tbsp:15,cup:240,handful:30,pinch:.3,slice:30,scoop:30,tin:200,'tin (drained)':140,item:100,'item (small)':50,'item (medium)':100,'item (large)':150};
 const CANONICAL_FOODS = [
   {name:'banana',category:'Fruit',unitGrams:{item:118,'item (small)':101,'item (medium)':118,'item (large)':136},per100:{kcal:89,protein:1.1,carbs:22.8,fat:.3,fiber:2.6,sugar:12.2,potassium:358}},
   {name:'chicken breast, cooked',category:'Meat',aliases:['chicken breast','cooked chicken'],unitGrams:{slice:30},per100:{kcal:165,protein:31,carbs:0,fat:3.6,sodium:74,potassium:256,iron:1}},
@@ -62,7 +62,7 @@ function initialState() {
     },
     targets:{ weight:91, goalWeight:86, calories:2000, protein:170, carbs:180, fat:65, fiber:30, sugar:50, sodium:2300, potassium:3500, calcium:1000, iron:8, vitaminC:90 },
     profile:{ sex:'', age:'', heightCm:'', manualBmr:'' },
-    settings:{ iconStyle:'emoji', textOnly:false, model:'gemini-3.8-flash', customModel:'', balanceMode:'target', burnDisplay:'adjusted', parsedFoods:{} },
+    settings:{ iconStyle:'emoji', textOnly:false, model:'gemini-3.8-flash', customModel:'', balanceMode:'target', burnDisplay:'adjusted', parsedFoods:{}, offCache:{} },
     apiKey:''
   };
 }
@@ -92,6 +92,7 @@ function ensureStateShape(){
     state.profile.manualBmr=state.profile.bmr||state.profile.pmi||state.profile.PMI||state.targets.manualBmr||state.targets.pmi||'';
   }
   state.settings.parsedFoods=state.settings.parsedFoods&&typeof state.settings.parsedFoods==='object'?state.settings.parsedFoods:{};
+  state.settings.offCache=state.settings.offCache&&typeof state.settings.offCache==='object'?state.settings.offCache:{};
   Object.values(state.days).forEach(items=>items.forEach(item=>{
     NUTRIENTS.forEach(key=>item[key]=finite(item[key]));
     item.grams=Math.max(0,finite(item.grams)||100);
@@ -651,6 +652,24 @@ function foodFromParsed(parsed,source){
   return item;
 }
 function cachedParseKey(text){return `query:${normalizeName(text)}`;}
+function cacheOffDefinition(definition){
+  if(!definition?.barcode)return;
+  state.settings.offCache=state.settings.offCache&&typeof state.settings.offCache==='object'?state.settings.offCache:{};
+  state.settings.offCache[`barcode:${definition.barcode}`]=definition;
+  state.settings.offCache[`name:${normalizeName(definition.canonicalName||definition.name)}`]=definition;
+  save();
+}
+function findOffCacheByName(text){
+  const query=normalizeName(text);
+  if(!query)return null;
+  const entries=Object.values(state.settings.offCache||{});
+  const exact=entries.find(entry=>normalizeName(entry.canonicalName||entry.name)===query);
+  if(exact)return exact;
+  return entries.find(entry=>{
+    const name=normalizeName(entry.canonicalName||entry.name);
+    return name&&query.includes(name);
+  })||null;
+}
 async function parseFoodText(text,imageFile){
   const queryKey=cachedParseKey(text);
   if(!imageFile&&state.settings.parsedFoods[queryKey])return state.settings.parsedFoods[queryKey].map(parsed=>foodFromParsed(parsed,'Cached'));
@@ -669,9 +688,20 @@ async function parseFoodText(text,imageFile){
       });
       return items;
     }
+    const offMatch=findOffCacheByName(text);
+    if(offMatch){
+      const matchName=normalizeName(offMatch.canonicalName||offMatch.name);
+      const nearby=text.slice(Math.max(0,normalizeName(text).indexOf(matchName)-28),normalizeName(text).indexOf(matchName));
+      const amountMatch=nearby.match(/(\d+(?:\.\d+)?)\s*(g|grams?|oz|ml|tsp|tbsp|cups?|scoops?|slices?|items?|tins?)?\s*(?:of\s*)?$/i);
+      const quantity=amountMatch?finite(amountMatch[1]):100;
+      const unitRaw=amountMatch?.[2]||'g';
+      const unit=/^g|gram/i.test(unitRaw)?'g':unitRaw.toLowerCase().replace(/s$/,'');
+      const unitFix=FOOD_UNITS.includes(unit)?unit:unit==='cup'?'cup':unit==='item'?'item':'g';
+      return [makeFoodItem(asFoodDefinition(offMatch,'Cached'),quantity,unitFix,'Cached')];
+    }
   }
   if(!state.apiKey)throw new Error('No local match found. Add your Gemini API key in Settings to parse this food.');
-  const parserInstructions='Return JSON only: {"items":[{"canonical_name":"food name","unit":"one unit from g, oz, ml, tsp, tbsp, cup, handful, pinch, slice, scoop, tin, tin (drained), item (small), item (medium), item (large)","quantity":number,"prep_state":"raw/cooked/drained/etc","confidence":"high|medium|low"}]}. Parse food identity and portions only. Never return or estimate any nutrition numbers.';
+  const parserInstructions='Return JSON only: {"items":[{"canonical_name":"food name","unit":"one unit from g, oz, ml, tsp, tbsp, cup, handful, pinch, slice, scoop, tin, tin (drained), item, item (small), item (medium), item (large)","quantity":number,"prep_state":"raw/cooked/drained/etc","confidence":"high|medium|low"}]}. Parse food identity and portions only. Never return or estimate any nutrition numbers.';
   let parts=[{text:`${parserInstructions}\nParse this food description: ${text||'Identify foods in this image.'}`}];
   if(imageFile){const dataUrl=await resizeImage(imageFile);parts.push({inline_data:{mime_type:'image/jpeg',data:dataUrl.split(',')[1]}});}
   const response=await geminiGenerateParts(parts,{responseMimeType:'application/json',temperature:0,responseSchema:{type:'OBJECT',required:['items'],properties:{items:{type:'ARRAY',items:{type:'OBJECT',required:['canonical_name','unit','quantity','prep_state','confidence'],properties:{canonical_name:{type:'STRING'},unit:{type:'STRING'},quantity:{type:'NUMBER'},prep_state:{type:'STRING'},confidence:{type:'STRING',enum:['high','medium','low']}}}}}}});
@@ -801,6 +831,8 @@ async function lookupBarcode(){
   pendingBarcode=code;
   const saved=state.library[`barcode:${code}`];
   if(saved){renderFoodDraft([makeFoodItem(asFoodDefinition(saved,'Saved'),1,'tin','Saved')],box);return;}
+  const cached=state.settings.offCache?.[`barcode:${code}`];
+  if(cached){renderFoodDraft([makeFoodItem(asFoodDefinition(cached,'Cached'),100,'g','Cached')],box);return;}
   box.innerHTML='<div class="muted small">Looking up product…</div>';
   try{
     const response=await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`);
@@ -811,6 +843,20 @@ async function lookupBarcode(){
     const name=p.product_name||code,brand=p.brands||'',serving=p.serving_size||'100g';
     const per100={kcal:kcal100(n),protein:n.proteins_100g||0,carbs:n.carbohydrates_100g||0,fat:n.fat_100g||0,fiber:n.fiber_100g||0,sugar:n.sugars_100g||0,sodium:(n.sodium_100g||0)*1000,potassium:n.potassium_100g||0,calcium:n.calcium_100g||0,iron:n.iron_100g||0,vitaminC:n['vitamin-c_100g']||n.vitamin_c_100g||0};
     const definition={name:brand?`${brand} ${name}`:name,canonicalName:name,per100,unitGrams:{g:1,ml:1},packWeightG:finite(p.product_quantity),barcode:code,source:'DB'};
+    const perServing={
+      kcal:Number(n['energy-kcal_serving']||n.energy_kcal_serving)||0,
+      protein:n.proteins_serving||0,
+      carbs:n.carbohydrates_serving||0,
+      fat:n.fat_serving||0,
+      fiber:n.fiber_serving||0,
+      sugar:n.sugars_serving||0,
+      sodium:(n.sodium_serving||0)*1000,
+      potassium:n.potassium_serving||0,
+      calcium:n.calcium_serving||0,
+      iron:n.iron_serving||0,
+      vitaminC:n['vitamin-c_serving']||n.vitamin_c_serving||0
+    };
+    cacheOffDefinition({...definition,source:'Cached',perServing,offServing:serving});
     const item=makeFoodItem(definition,100,'g','DB');renderFoodDraft([item],box);
   }catch(e){if(!navigator.onLine)box.innerHTML=`<div class="alert">Offline. Barcode lookup needs a connection. ${escapeHtml(e.message)}</div><button id="retryBarcode" class="secondary" type="button">Retry lookup</button>`;else box.innerHTML=`<div class="alert">${escapeHtml(e.message)}</div><button id="retryBarcode" class="secondary" type="button">Retry lookup</button>`;document.getElementById('retryBarcode').onclick=lookupBarcode;}
 }
